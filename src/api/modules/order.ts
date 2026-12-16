@@ -290,10 +290,11 @@ export const orderApi = {
   },
 
   /** 线上订单确认收货 */
-  confirmReceiptOnline(pkId: string | number) {
+  confirmReceiptOnline(pkId: string | number, showError = true) {
     return request({
       url: `/v1/bizOrder/confirmReceipt/${pkId}`,
       method: 'POST',
+      showError,
     });
   },
 

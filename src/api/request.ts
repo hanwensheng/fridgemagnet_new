@@ -1,13 +1,32 @@
 import Taro from '@tarojs/taro';
 
 import { ApiResponse, RequestConfig, ErrorCode, HTTP_MESSAGES } from './common';
-/** API 基础地址 — 根据环境切换 */
+/**
+ * API 基础地址 — 根据环境切换
+ *
+ * ⚠️ 这是**构建期常量**：`taro build`（即 `npm run build:*`，不带 `--watch`）会被 CLI 强制成
+ * production 模式（`isProduction = NODE_ENV === 'production' || !isWatch`），webpack 会把
+ * `process.env.NODE_ENV` 内联成 "production"，下面这个三元被折叠成线上地址、写死进
+ * `dist/weapp/common.js`。它和 `npm run dev:weapp`（--watch → dev 模式）写的是**同一个**
+ * `dist/weapp`，谁后写谁生效 —— 所以调试期只要跑过一次 `build:weapp`，微信开发者工具就会
+ * 突然打到线上接口。
+ *
+ * 调试期只用 `npm run dev:weapp`；验证编译用 `npx eslint` / `npx tsc --noEmit`。
+ * 不小心跑了 `build:weapp`：重启 dev:weapp（或改一下被监听的文件触发重建）即可恢复，
+ * 用 `grep -o 'api.zhongjiatong.vip\|8.141.81.252' dist/weapp/common.js` 确认。
+ */
+// 生产环境 https://api.zhongjiatong.vip/api
+// 测试环境 http://8.141.81.252:7098
 const BASE_URL =
   process.env.NODE_ENV === 'production'
     ? 'https://api.zhongjiatong.vip/api'
-    : // : 'http://8.141.81.252:7098';
-      'https://api.zhongjiatong.vip/api';
+    : 'http://8.141.81.252:7098';
 // 'http://192.168.110.81:8080/fridgemagnet_app_bg';
+
+/** 启动时打印当前接口环境，方便确认开发者工具连的是哪个后端（正式包会被压缩剔除） */
+if (process.env.NODE_ENV !== 'production') {
+  console.log(`[api] 当前接口环境: ${BASE_URL}`);
+}
 
 /** 请求超时时间 (ms) */
 const TIMEOUT = 10000;
@@ -65,11 +84,13 @@ function showNetworkModal(title: string, content: string): Promise<void> {
 }
 
 /** 检测网络状态，无网络时弹 Modal 提示并返回 false 用于拦截请求 */
-async function ensureNetworkAvailable(): Promise<boolean> {
+async function ensureNetworkAvailable(shouldShowModal = true): Promise<boolean> {
   try {
     const { networkType } = await Taro.getNetworkType();
     if (networkType === 'none') {
-      await showNetworkModal('网络异常', '当前无网络连接，请检查网络后重试');
+      if (shouldShowModal) {
+        await showNetworkModal('网络异常', '当前无网络连接，请检查网络后重试');
+      }
       return false;
     }
     return true;
@@ -267,7 +288,7 @@ export async function request<T = any>(config: RequestConfig): Promise<T> {
   }
 
   // 网络检测拦截：放在 loading 之前，避免 loading 与 Modal 冲突
-  if (!(await ensureNetworkAvailable())) {
+  if (!(await ensureNetworkAvailable(needShowError))) {
     return Promise.reject({
       code: ErrorCode.NETWORK_ERROR,
       message: '当前无网络连接',
@@ -275,6 +296,15 @@ export async function request<T = any>(config: RequestConfig): Promise<T> {
   }
 
   if (needLoading) showLoading();
+
+  // 微信里 showLoading 与 showToast 共用原生浮层，需在弹 Toast / Modal 前先关 loading
+  let loadingClosed = false;
+  const closeLoading = () => {
+    if (needLoading && !loadingClosed) {
+      loadingClosed = true;
+      hideLoading();
+    }
+  };
 
   try {
     const response = await Taro.request({
@@ -284,6 +314,7 @@ export async function request<T = any>(config: RequestConfig): Promise<T> {
       header,
       timeout: TIMEOUT,
     });
+    closeLoading();
 
     const { statusCode, data: resData } = response;
 
@@ -327,15 +358,50 @@ export async function request<T = any>(config: RequestConfig): Promise<T> {
 
     return apiRes.data;
   } catch (err: any) {
-    // 网络异常 / 超时 — 用 Modal 强提示（finally 会关闭 loading）
-    const isTimeout = err?.errMsg?.includes('timeout');
-    const msg = isTimeout ? '网络请求超时，请检查网络后重试' : '网络连接异常，请检查网络后重试';
-    if (needShowError) await showNetworkModal('网络异常', msg);
+    closeLoading();
+    const errMsg = String(err?.errMsg || '');
+
+    // 切后台或页面中断导致的请求取消，静默处理不打断用户
+    if (/abort|interrupted/i.test(errMsg)) {
+      return Promise.reject({
+        code: ErrorCode.NETWORK_ERROR,
+        message: '请求已取消',
+      });
+    }
+
+    // 请求超时：轻提示，不再弹强拦截 Modal 踢回首页
+    const isTimeout = /timeout/i.test(errMsg);
+    if (isTimeout) {
+      const msg = '请求超时，请稍后重试';
+      if (needShowError) showError(msg);
+      return Promise.reject({
+        code: ErrorCode.TIMEOUT,
+        message: msg,
+      });
+    }
+
+    // 其他网络错误：先核实是否真的断网，真断网才弹强提示 Modal，否则轻提示即可
+    let isOffline = false;
+    try {
+      const { networkType } = await Taro.getNetworkType();
+      isOffline = networkType === 'none';
+    } catch {
+      // 检测失败按有网波动处理
+    }
+
+    const msg = isOffline ? '当前无网络连接，请检查网络后重试' : '网络连接异常，请检查网络后重试';
+    if (needShowError) {
+      if (isOffline) {
+        await showNetworkModal('网络异常', msg);
+      } else {
+        showError(msg);
+      }
+    }
     return Promise.reject({
-      code: isTimeout ? ErrorCode.TIMEOUT : ErrorCode.NETWORK_ERROR,
+      code: ErrorCode.NETWORK_ERROR,
       message: msg,
     });
   } finally {
-    if (needLoading) hideLoading();
+    closeLoading();
   }
 }

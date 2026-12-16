@@ -3,6 +3,7 @@ import Taro, { useRouter } from '@tarojs/taro';
 import { orderApi, OrderStatus, TraceItem } from '@/api/modules/order';
 import type { MerchantOrder } from '@/api/modules/order';
 import { formatSizeLabel, parseDateTime } from '@/utils/format';
+import { startWeappConfirmReceipt } from '@/utils/order-confirm-receipt';
 import { calcDiscountedPrices } from '@/utils/discount';
 import type { OrderItem } from '@/pages-sub/order-confirm/index.logic';
 import { setLogisticsOrder } from '@/pages-sub/logistics-detail/index.logic';
@@ -288,23 +289,10 @@ export function useOrderDetailLogic() {
     }
   }, [order]);
 
-  /** 确认收货：成功后订单转已完成，回列表并刷新（与取消/退款/删除同一套路） */
-  const handleConfirmReceipt = useCallback(async () => {
+  /** 确认收货（拉起微信确认收货组件，回调成功后再调用自有确认收货接口） */
+  const handleConfirmReceipt = useCallback(() => {
     if (!order) return;
-    const res = await Taro.showModal({
-      title: '提示',
-      content:
-        '为了保证您的售后权益，建议收到商品确认无误后再点击确认收货，请问您确定要确认收货吗？',
-    });
-    if (!res.confirm) return;
-    try {
-      await orderApi.confirmReceiptOnline(order.pkId);
-      Taro.showToast({ title: '已确认收货', icon: 'success' });
-      Taro.eventCenter.trigger('orders:refresh');
-      Taro.navigateBack().catch(() => {});
-    } catch {
-      // 接口内部已展示错误
-    }
+    void startWeappConfirmReceipt(order.pkId);
   }, [order]);
 
   const handleDelete = useCallback(async () => {

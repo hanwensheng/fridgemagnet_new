@@ -13,8 +13,8 @@ import { formatSizeLabel } from '@/utils/format';
 import { useOrderDetailLogic } from './index.logic';
 import './index.scss';
 
-/** 待收货的「确认收货」按钮：功能先隐藏，恢复时改为 true（逻辑 handleConfirmReceipt 与样式均保留） */
-const SHOW_CONFIRM_RECEIPT = false;
+/** 待收货的「确认收货」按钮开关 */
+const SHOW_CONFIRM_RECEIPT = true;
 
 export default function OrderDetail() {
   const {
@@ -102,7 +102,7 @@ export default function OrderDetail() {
             >
               <Text className='order-detail-btn-text order-detail-btn-text--default'>查看物流</Text>
             </View>
-            {/* 确认收货按钮先隐藏：逻辑与样式均保留，需要恢复时把 SHOW_CONFIRM_RECEIPT 改为 true */}
+            {/* 确认收货 */}
             {SHOW_CONFIRM_RECEIPT && (
               <View
                 className='order-detail-btn order-detail-btn--confirm'

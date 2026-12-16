@@ -3,6 +3,7 @@ import Taro from '@tarojs/taro';
 import { orderApi, OrderStatus } from '@/api/modules/order';
 import type { MerchantOrder } from '@/api/modules/order';
 import { parseDateTime } from '@/utils/format';
+import { startWeappConfirmReceipt } from '@/utils/order-confirm-receipt';
 import { setLogisticsOrder } from '@/pages-sub/logistics-detail/index.logic';
 
 /** 支付倒计时（分钟） */
@@ -139,21 +140,9 @@ export function useMyOrdersLogic() {
     }
   };
 
-  /** 确认收货 */
-  const handleConfirmReceipt = async (pkId: number) => {
-    const res = await Taro.showModal({
-      title: '提示',
-      content:
-        '为了保证您的售后权益，建议收到商品确认无误后再点击确认收货，请问您确定要确认收货吗？',
-    });
-    if (!res.confirm) return;
-    try {
-      await orderApi.confirmReceiptOnline(pkId);
-      Taro.showToast({ title: '已确认收货', icon: 'success' });
-      fetchOrders();
-    } catch {
-      // 接口内部已展示错误
-    }
+  /** 确认收货（拉起微信确认收货组件，回调成功后再调用自有确认收货接口） */
+  const handleConfirmReceipt = (pkId: number) => {
+    void startWeappConfirmReceipt(pkId);
   };
 
   const handleDelete = async (pkId: number) => {
